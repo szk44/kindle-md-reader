@@ -1,0 +1,1334 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>Kindle MD Reader (縦書き・単一HTML)</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --surface: #f5f5f5;
+    --text: #111111;
+    --muted: #555555;
+    --border: #dddddd;
+    --accent: #b8532a;
+    --accent-soft: rgba(184, 83, 42, 0.1);
+    --hl-yellow: rgba(250, 214, 92, 0.55);
+    --hl-green: rgba(134, 214, 152, 0.5);
+    --hl-blue: rgba(125, 190, 245, 0.5);
+    --hl-pink: rgba(244, 148, 178, 0.5);
+    --font-serif: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", Georgia, serif;
+    --font-sans: "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans JP", system-ui, sans-serif;
+    --reader-size: 18px;
+    --reader-line: 1.95;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  .hidden { display: none !important; }
+
+  .view { display: none; height: 100%; flex-direction: column; overflow: hidden; }
+  .view.active { display: flex; }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid var(--border);
+    background: #fff;
+    color: var(--text);
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .btn:hover { background: var(--surface); }
+  .btn-primary { background: #111; color: #fff; border-color: #111; }
+  .btn-primary:hover { background: #333; }
+  .btn-danger { background: #c53030; color: #fff; border-color: #c53030; }
+  .btn-sm { padding: 5px 10px; font-size: 13px; }
+
+  .icon-btn {
+    border: none;
+    background: transparent;
+    color: var(--text);
+    font-size: 18px;
+    min-width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .icon-btn:hover { background: var(--surface); }
+
+  /* Library */
+  .lib-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 18px 24px;
+    border-bottom: 1px solid var(--border);
+    background: #fff;
+  }
+  .lib-header h1 { margin: 0; font-size: 20px; font-family: var(--font-serif); }
+  .subtitle { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+  .lib-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+  .lib-main {
+    flex: 1;
+    overflow-y: auto;
+    max-width: 920px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 24px;
+  }
+  .drop-zone {
+    border: 1.5px dashed var(--border);
+    border-radius: 12px;
+    padding: 22px;
+    text-align: center;
+    background: var(--surface);
+    margin-bottom: 24px;
+    font-size: 14px;
+  }
+  .drop-zone.dragover { border-color: #111; background: #eee; }
+  .book-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 14px;
+  }
+  .book-card {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    background: #fff;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 136px;
+  }
+  .book-card:hover { border-color: #111; }
+  .book-card-title { font-family: var(--font-serif); font-size: 16px; font-weight: 700; line-height: 1.4; }
+  .book-card-meta { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .book-card-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; }
+  .progress-pill { font-size: 12px; font-weight: 600; color: var(--accent); }
+  .empty-state { text-align: center; color: var(--muted); padding: 28px 12px; font-size: 14px; }
+
+  /* Reader */
+  .reader-topbar {
+    position: sticky;
+    top: 0;
+    min-height: 52px;
+    padding: max(env(safe-area-inset-top), 6px) 10px 4px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border);
+    background: #fff;
+    flex-shrink: 0;
+    z-index: 20;
+  }
+  .topbar-left, .topbar-right { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .reader-title {
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-left: 4px;
+    font-family: var(--font-serif);
+  }
+
+  .reader-stage {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    background: var(--bg);
+    user-select: text;
+    display: flex;
+    align-items: stretch;
+    justify-content: center;
+    padding: 16px 10px 28px;
+  }
+  .reader-viewport {
+    position: relative;
+    height: 100%;
+    width: 100%;
+    margin: 0 auto;
+    overflow: hidden;
+    touch-action: none;
+  }
+  .reader-content {
+    display: block;
+    height: 100%;
+    width: 100%;
+    writing-mode: vertical-rl;
+    text-orientation: mixed;
+    font-family: var(--font-serif);
+    font-size: var(--reader-size);
+    line-height: var(--reader-line);
+    color: var(--text);
+    transition: transform 0.22s ease;
+    word-break: break-word;
+  }
+  .reader-content h1, .reader-content h2, .reader-content h3, .reader-content h4 {
+    font-weight: 700;
+    margin: 0 0 0 1em;
+    padding: 0;
+    line-height: var(--reader-line);
+  }
+  .reader-content h1 { font-size: 1.45em; }
+  .reader-content h2 { font-size: 1.25em; }
+  .reader-content h3 { font-size: 1.1em; }
+  .reader-content p {
+    margin: 0 0 0 calc(var(--reader-size) * var(--reader-line));
+    text-align: justify;
+  }
+  .reader-content ul, .reader-content ol {
+    margin: 0 0.5em 0 0.9em;
+    padding-top: 1.4em;
+    padding-left: 0;
+  }
+  .reader-content li { margin-left: 0.35em; }
+  .reader-content blockquote {
+    margin: 0 0.5em 0 0.9em;
+    padding: 0.4em 0.6em;
+    border-top: 2px solid #111;
+    color: var(--muted);
+  }
+  .reader-content hr {
+    border: none;
+    border-left: 1px solid var(--border);
+    margin: 0 1em;
+    height: 80%;
+  }
+  .reader-content code {
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 0.88em;
+    background: var(--surface);
+    padding: 1px 4px;
+    border-radius: 3px;
+  }
+  .page-marker {
+    display: inline-block;
+    font-family: var(--font-sans);
+    font-size: 10px;
+    color: var(--muted);
+    margin: 0 0.4em;
+  }
+
+  /* Tap zones removed so nothing ever overlaps the text */
+
+  /* Highlights */
+  mark.hl { border-radius: 2px; cursor: pointer; color: inherit; }
+  mark.hl[data-color="yellow"] { background: var(--hl-yellow); }
+  mark.hl[data-color="green"] { background: var(--hl-green); }
+  mark.hl[data-color="blue"] { background: var(--hl-blue); }
+  mark.hl[data-color="pink"] { background: var(--hl-pink); }
+
+  /* Bottom bar */
+  .reader-bottombar {
+    min-height: 44px;
+    padding: 0 16px env(safe-area-inset-bottom);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border-top: 1px solid var(--border);
+    background: #fff;
+    font-size: 12px;
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+  .progress-chapter { max-width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .progress-center { flex: 1; display: flex; align-items: center; }
+  .progress-center input[type="range"] {
+    width: 100%;
+    direction: rtl;
+    accent-color: #111;
+  }
+  .progress-label { min-width: 68px; text-align: right; font-variant-numeric: tabular-nums; }
+
+  /* Drawer */
+  .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.3); z-index: 40; }
+  .side-drawer {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: min(350px, 90vw);
+    background: #fff;
+    border-right: 1px solid var(--border);
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 4px 0 20px rgba(0,0,0,0.12);
+  }
+  .drawer-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .drawer-tabs { display: flex; gap: 4px; }
+  .drawer-tab {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    padding: 7px 10px;
+    border-radius: 6px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .drawer-tab.active { background: #111; color: #fff; font-weight: 600; }
+  .drawer-body { flex: 1; overflow-y: auto; padding: 12px; }
+  .drawer-panel { display: none; }
+  .drawer-panel.active { display: block; }
+  .panel-toolbar { margin-bottom: 10px; display: flex; justify-content: flex-end; }
+
+  .toc-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    padding: 8px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 14px;
+  }
+  .toc-item:hover { background: var(--surface); }
+  .toc-item.level-2 { padding-left: 20px; font-size: 13px; }
+  .toc-item.level-3 { padding-left: 34px; font-size: 12px; color: var(--muted); }
+
+  .saved-item {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    margin-bottom: 10px;
+    cursor: pointer;
+    background: #fff;
+  }
+  .saved-item:hover { border-color: #111; }
+  .saved-item-top { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .saved-item-text { font-size: 13px; line-height: 1.5; padding-left: 8px; border-left: 3px solid var(--border); }
+  .saved-item-text[data-color="yellow"] { border-color: #eab308; }
+  .saved-item-text[data-color="green"] { border-color: #22c55e; }
+  .saved-item-text[data-color="blue"] { border-color: #3b82f6; }
+  .saved-item-text[data-color="pink"] { border-color: #ec4899; }
+  .saved-item-note { margin-top: 6px; font-size: 12px; background: var(--surface); padding: 4px 8px; border-radius: 5px; }
+
+  /* Settings popover */
+  .settings-popover {
+    position: fixed;
+    top: 52px;
+    right: 12px;
+    width: 240px;
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.14);
+    z-index: 35;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .setting-row { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+  .stepper { display: flex; align-items: center; gap: 6px; }
+
+  /* Floating Highlight Toolbar */
+  .highlight-toolbar {
+    position: fixed;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #111;
+    color: #fff;
+    padding: 6px 10px;
+    border-radius: 999px;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.25);
+  }
+  .hl-color {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 2px solid rgba(255,255,255,0.7);
+    cursor: pointer;
+  }
+  .hl-color[data-color="yellow"] { background: #facc15; }
+  .hl-color[data-color="green"] { background: #4ade80; }
+  .hl-color[data-color="blue"] { background: #60a5fa; }
+  .hl-color[data-color="pink"] { background: #f472b6; }
+  .hl-action { border: none; background: transparent; color: #fff; font-size: 12px; cursor: pointer; }
+
+  /* Modal */
+  .modal {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.45);
+    z-index: 70;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  .modal-card {
+    width: min(460px, 100%);
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .modal-card h3 { margin: 0; font-size: 16px; }
+  .modal-card input, .modal-card textarea {
+    width: 100%;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    padding: 8px;
+    font-size: 13px;
+    font-family: inherit;
+  }
+  .note-quote {
+    margin: 0;
+    font-size: 13px;
+    color: var(--muted);
+    border-left: 3px solid #111;
+    padding-left: 8px;
+    max-height: 80px;
+    overflow-y: auto;
+  }
+  .note-colors { display: flex; gap: 8px; }
+  .note-colors .hl-color.active { outline: 2px solid #111; outline-offset: 2px; }
+  .modal-actions { display: flex; align-items: center; gap: 8px; }
+  .spacer { flex: 1; }
+  .hint { font-size: 12px; color: var(--muted); margin: 0; line-height: 1.5; }
+
+  .toast {
+    position: fixed;
+    bottom: 56px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #111;
+    color: #fff;
+    padding: 8px 16px;
+    border-radius: 999px;
+    font-size: 13px;
+    z-index: 80;
+  }
+
+  @media (max-width: 600px) {
+    .progress-chapter { display: none; }
+    .reader-stage { padding: 12px 8px 24px; }
+  }
+</style>
+</head>
+<body>
+  <!-- Library View -->
+  <div id="library-view" class="view active">
+    <header class="lib-header">
+      <div>
+        <h1>縦書き Markdown リーダー</h1>
+        <p class="subtitle">白背景・黒文字・ページ遷移・ハイライト＆ブックマーク対応</p>
+      </div>
+      <div class="lib-actions">
+        <button id="btn-gdrive" class="btn btn-primary">Googleドライブから選択</button>
+        <button id="btn-gdrive-config" class="btn btn-sm" title="Googleドライブ設定">⚙</button>
+        <label class="btn" for="file-input">端末の .md を開く</label>
+        <input type="file" id="file-input" accept=".md,.markdown,.txt" hidden />
+      </div>
+    </header>
+    <main class="lib-main">
+      <div id="drop-zone" class="drop-zone">
+        ここに <code>.md</code> ファイルをドラッグ＆ドロップ、または上のボタンから追加してください。<br />
+        <span class="hint">読んだページ・ハイライト・ブックマークはブラウザ内（IndexedDB）に自動保存され、次回開いたときも前回のページから自動で再開します。</span>
+      </div>
+      <div id="book-list" class="book-grid"></div>
+      <div id="empty-library" class="empty-state hidden">まだ本がありません。</div>
+    </main>
+  </div>
+
+  <!-- Reader View -->
+  <div id="reader-view" class="view">
+    <header class="reader-topbar">
+      <div class="topbar-left">
+        <button id="btn-back" class="icon-btn" title="ライブラリへ">←</button>
+        <button id="btn-drawer" class="icon-btn" title="目次・ブックマーク・ハイライト">☰</button>
+        <span id="reader-book-title" class="reader-title"></span>
+      </div>
+      <div class="topbar-right">
+        <button id="btn-prev" class="icon-btn" title="前のページ (→)">→</button>
+        <button id="btn-next" class="icon-btn" title="次のページ (←)">←</button>
+        <button id="btn-bookmark" class="icon-btn" title="このページをブックマークに登録"><span id="bookmark-icon">☆</span></button>
+        <button id="btn-settings" class="icon-btn" title="文字設定">Aa</button>
+      </div>
+    </header>
+
+    <main id="reader-stage" class="reader-stage">
+      <div id="reader-viewport" class="reader-viewport">
+        <article id="reader-content" class="reader-content"></article>
+      </div>
+    </main>
+
+    <footer class="reader-bottombar">
+      <span id="progress-chapter" class="progress-chapter"></span>
+      <div class="progress-center">
+        <input type="range" id="progress-slider" min="0" max="100" value="0" aria-label="ページ位置" />
+      </div>
+      <span id="progress-label" class="progress-label">1 / 1</span>
+    </footer>
+
+    <!-- Drawer -->
+    <div id="drawer-backdrop" class="backdrop hidden"></div>
+    <aside id="side-drawer" class="side-drawer hidden">
+      <div class="drawer-header">
+        <div class="drawer-tabs">
+          <button class="drawer-tab active" data-tab="toc">目次</button>
+          <button class="drawer-tab" data-tab="bookmarks">ブックマーク</button>
+          <button class="drawer-tab" data-tab="highlights">ハイライト</button>
+        </div>
+        <button id="btn-drawer-close" class="icon-btn">×</button>
+      </div>
+      <div class="drawer-body">
+        <div id="panel-toc" class="drawer-panel active"></div>
+        <div id="panel-bookmarks" class="drawer-panel"></div>
+        <div id="panel-highlights" class="drawer-panel">
+          <div class="panel-toolbar">
+            <button id="btn-export-notes" class="btn btn-sm">Markdownで書き出し</button>
+          </div>
+          <div id="highlights-list"></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Settings -->
+    <div id="settings-popover" class="settings-popover hidden">
+      <div class="setting-row">
+        <span>文字サイズ</span>
+        <div class="stepper">
+          <button id="font-dec" class="btn btn-sm">A-</button>
+          <span id="font-size-val">18px</span>
+          <button id="font-inc" class="btn btn-sm">A+</button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <span>行間</span>
+        <input type="range" id="line-height-slider" min="1.5" max="2.4" step="0.05" value="1.95" />
+      </div>
+    </div>
+
+    <!-- Highlight Toolbar -->
+    <div id="highlight-toolbar" class="highlight-toolbar hidden">
+      <button class="hl-color" data-color="yellow" title="黄色"></button>
+      <button class="hl-color" data-color="green" title="緑"></button>
+      <button class="hl-color" data-color="blue" title="青"></button>
+      <button class="hl-color" data-color="pink" title="ピンク"></button>
+      <button id="hl-note-btn" class="hl-action">✎ メモ</button>
+    </div>
+
+    <!-- Note Modal -->
+    <div id="note-modal" class="modal hidden">
+      <div class="modal-card">
+        <h3>ハイライトのメモ</h3>
+        <blockquote id="note-quote" class="note-quote"></blockquote>
+        <div class="note-colors">
+          <button class="hl-color" data-color="yellow"></button>
+          <button class="hl-color" data-color="green"></button>
+          <button class="hl-color" data-color="blue"></button>
+          <button class="hl-color" data-color="pink"></button>
+        </div>
+        <textarea id="note-input" rows="3" placeholder="メモを入力（任意）..."></textarea>
+        <div class="modal-actions">
+          <button id="note-delete" class="btn btn-danger hidden">削除</button>
+          <div class="spacer"></div>
+          <button id="note-cancel" class="btn">キャンセル</button>
+          <button id="note-save" class="btn btn-primary">保存</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Google Drive Config Modal -->
+  <div id="gdrive-config-modal" class="modal hidden">
+    <div class="modal-card">
+      <h3>Googleドライブ連携設定</h3>
+      <p class="hint">
+        Google Cloud Console で作成した OAuth クライアントID と APIキー（Google Drive API / Picker API 有効）を入力してください。未設定の場合は「端末の .md を開く」も利用できます。
+      </p>
+      <input type="text" id="gd-client-id" placeholder="OAuth Client ID (例: xxx.apps.googleusercontent.com)" />
+      <input type="text" id="gd-api-key" placeholder="API Key (Picker用)" />
+      <div class="modal-actions">
+        <div class="spacer"></div>
+        <button id="gd-cancel" class="btn">閉じる</button>
+        <button id="gd-save" class="btn btn-primary">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  const BOOKS_KEY = 'vkindle_books_v1';
+  const SETTINGS_KEY = 'vkindle_settings_v1';
+  const GDRIVE_KEY = 'vkindle_gdrive_cfg_v1';
+
+  const $ = (id) => document.getElementById(id);
+  const libraryView = $('library-view');
+  const readerView = $('reader-view');
+  const viewport = $('reader-viewport');
+  const readerContent = $('reader-content');
+  const hlToolbar = $('highlight-toolbar');
+  const noteModal = $('note-modal');
+  const progressSlider = $('progress-slider');
+  const progressLabel = $('progress-label');
+  const progressChapter = $('progress-chapter');
+
+  let settings = { fontSize: 18, lineHeight: 1.95, ...readJSON(SETTINGS_KEY, {}) };
+  let books = readJSON(BOOKS_KEY, []);
+  let currentBook = null;
+  let tocItems = [];
+  let currentPage = 0;
+  let totalPages = 1;
+  let pendingSelection = null;
+  let editingHighlight = null;
+  let toastTimer = null;
+
+  function readJSON(key, fallback) {
+    try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
+    catch { return fallback; }
+  }
+  const LAST_BOOK_KEY = 'vkindle_last_book_id_v1';
+  const IDB_NAME = 'vkindle_db_v1';
+  let idbPromise = null;
+  function getIDB() {
+    if (idbPromise) return idbPromise;
+    idbPromise = new Promise((res, rej) => {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains('books')) {
+          req.result.createObjectStore('books', { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+    return idbPromise;
+  }
+  async function loadAllBooks() {
+    try {
+      const db = await getIDB();
+      const idbBooks = await new Promise((res, rej) => {
+        const tx = db.transaction('books', 'readonly');
+        const r = tx.objectStore('books').getAll();
+        r.onsuccess = () => res(r.result || []);
+        r.onerror = () => rej(r.error);
+      });
+      if (idbBooks.length) return idbBooks;
+    } catch {}
+    // Migrate from localStorage fallback if present
+    return readJSON(BOOKS_KEY, []);
+  }
+  async function saveBookToIDB(book) {
+    try {
+      const db = await getIDB();
+      await new Promise((res, rej) => {
+        const tx = db.transaction('books', 'readwrite');
+        tx.objectStore('books').put(book);
+        tx.oncomplete = () => res();
+        tx.onerror = () => rej(tx.error);
+      });
+    } catch {
+      saveBooks();
+    }
+  }
+  async function deleteBookFromIDB(id) {
+    try {
+      const db = await getIDB();
+      await new Promise((res, rej) => {
+        const tx = db.transaction('books', 'readwrite');
+        tx.objectStore('books').delete(id);
+        tx.oncomplete = () => res();
+        tx.onerror = () => rej(tx.error);
+      });
+    } catch {}
+  }
+
+  function saveBooks() {
+    if (currentBook) saveBookToIDB(currentBook);
+    try { localStorage.setItem(BOOKS_KEY, JSON.stringify(books.map((b) => ({ ...b })))); }
+    catch {}
+  }
+  function toast(msg) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.add('hidden'), 2200);
+  }
+  function applySettings() {
+    document.documentElement.style.setProperty('--reader-size', `${settings.fontSize}px`);
+    document.documentElement.style.setProperty('--reader-line', String(settings.lineHeight));
+    $('font-size-val').textContent = `${settings.fontSize}px`;
+    $('line-height-slider').value = String(settings.lineHeight);
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    if (currentBook) requestAnimationFrame(() => updatePagination());
+  }
+
+  // --- Lightweight Markdown Parser ---
+  function esc(s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  function inlineMd(text) {
+    let s = esc(text);
+    s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+    s = s.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
+    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+    return s;
+  }
+  function parseMarkdown(md) {
+    const lines = md.replace(/\r\n/g, '\n').split('\n');
+    const out = [];
+    const toc = [];
+    let i = 0, hid = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      const cm = line.match(/^\s*<!--\s*(.*?)\s*-->\s*$/);
+      if (cm) { out.push(`<span class="page-marker">${esc(cm[1].replace(/\.png$/i, ''))}</span>`); i++; continue; }
+      const hm = line.match(/^(#{1,4})\s+(.*)$/);
+      if (hm) {
+        const level = hm[1].length;
+        const id = `h-${hid++}`;
+        toc.push({ id, level, title: hm[2].replace(/\*\*|`/g, '').trim() });
+        out.push(`<h${level} id="${id}">${inlineMd(hm[2])}</h${level}>`);
+        i++; continue;
+      }
+      if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(line)) { out.push('<hr />'); i++; continue; }
+      if (/^>\s?/.test(line)) {
+        const bq = [];
+        while (i < lines.length && /^>\s?/.test(lines[i])) { bq.push(lines[i].replace(/^>\s?/, '')); i++; }
+        out.push(`<blockquote>${bq.map(inlineMd).join('<br />')}</blockquote>`);
+        continue;
+      }
+      if (/^\s*[-*+]\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) { items.push(`<li>${inlineMd(lines[i].replace(/^\s*[-*+]\s+/, ''))}</li>`); i++; }
+        out.push(`<ul>${items.join('')}</ul>`);
+        continue;
+      }
+      if (line.trim() === '') { i++; continue; }
+      const p = [];
+      while (i < lines.length && lines[i].trim() !== '' && !/^(#{1,4}\s|>\s?|\s*[-*+]\s|\s*<!--)/.test(lines[i])) {
+        p.push(lines[i].trim()); i++;
+      }
+      out.push(`<p>${inlineMd(p.join(''))}</p>`);
+    }
+    return { html: out.join('\n'), toc };
+  }
+
+  // --- Library ---
+  function renderLibrary() {
+    const list = $('book-list');
+    list.innerHTML = '';
+    $('empty-library').classList.toggle('hidden', books.length > 0);
+    [...books].sort((a, b) => (b.lastRead || 0) - (a.lastRead || 0)).forEach((b) => {
+      const card = document.createElement('div');
+      card.className = 'book-card';
+      const pct = Math.round((b.progress || 0) * 100);
+      card.innerHTML = `
+        <div>
+          <div class="book-card-title">${esc(b.title)}</div>
+          <div class="book-card-meta">${Math.round((b.size || b.content.length) / 1024).toLocaleString()} KB ・ ページ ${((b.lastPage || 0) + 1)}</div>
+        </div>
+        <div class="book-card-footer">
+          <span class="progress-pill">${pct}% 読了</span>
+          <button class="icon-btn btn-del" title="削除">🗑</button>
+        </div>
+      `;
+      card.addEventListener('click', (e) => { if (!e.target.closest('.btn-del')) openBook(b); });
+      card.querySelector('.btn-del').addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!confirm(`「${b.title}」を削除しますか？`)) return;
+        books = books.filter((x) => x.id !== b.id);
+        deleteBookFromIDB(b.id);
+        if (localStorage.getItem(LAST_BOOK_KEY) === b.id) localStorage.removeItem(LAST_BOOK_KEY);
+        saveBooks();
+        renderLibrary();
+      });
+      list.appendChild(card);
+    });
+  }
+
+  function addBookFromText(name, text, size) {
+    const tm = text.match(/^#\s+(.+)$/m);
+    const title = tm ? tm[1].replace(/\*\*|`/g, '').trim() : name.replace(/\.(md|markdown|txt)$/i, '');
+    let existing = books.find((b) => b.title === title);
+    if (!existing) {
+      existing = {
+        id: 'b_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        title,
+        content: text,
+        size: size || text.length,
+        progress: 0,
+        lastPage: 0,
+        bookmarks: [],
+        highlights: [],
+        lastRead: Date.now()
+      };
+      books.push(existing);
+    } else {
+      existing.content = text;
+      existing.lastRead = Date.now();
+    }
+    saveBooks();
+    renderLibrary();
+    openBook(existing);
+  }
+
+  // --- Reader & Vertical Pagination ---
+  function openBook(book) {
+    currentBook = book;
+    currentBook.bookmarks = currentBook.bookmarks || [];
+    currentBook.highlights = currentBook.highlights || [];
+    currentBook.lastRead = Date.now();
+    localStorage.setItem(LAST_BOOK_KEY, book.id);
+    saveBookToIDB(currentBook);
+    saveBooks();
+
+    const { html, toc } = parseMarkdown(book.content);
+    tocItems = toc;
+    readerContent.innerHTML = html;
+    $('reader-book-title').textContent = book.title;
+    applyAllHighlights();
+    renderToc();
+    renderBookmarks();
+    renderHighlights();
+
+    libraryView.classList.remove('active');
+    readerView.classList.add('active');
+    applySettings();
+    requestAnimationFrame(() => {
+      updatePagination();
+      const target = typeof book.lastPage === 'number'
+        ? Math.min(totalPages - 1, Math.max(0, book.lastPage))
+        : Math.round((book.progress || 0) * Math.max(0, totalPages - 1));
+      goToPage(target);
+    });
+  }
+
+  function closeReader() {
+    saveProgress();
+    localStorage.removeItem(LAST_BOOK_KEY);
+    readerView.classList.remove('active');
+    libraryView.classList.add('active');
+    hlToolbar.classList.add('hidden');
+    $('settings-popover').classList.add('hidden');
+    closeDrawer();
+    renderLibrary();
+  }
+
+  let pageWidth = 1;
+
+  function updatePagination() {
+    const stageStyle = getComputedStyle($('reader-stage'));
+    const padL = parseFloat(stageStyle.paddingLeft) || 0;
+    const padR = parseFloat(stageStyle.paddingRight) || 0;
+    const availW = Math.max(120, ($('reader-stage').clientWidth || window.innerWidth) - padL - padR);
+    const linePitch = Math.max(16, settings.fontSize * settings.lineHeight);
+    const linesPerPage = Math.max(1, Math.floor(availW / linePitch));
+    pageWidth = Math.floor(linesPerPage * linePitch);
+    viewport.style.width = `${pageWidth}px`;
+    readerContent.style.width = `${pageWidth}px`;
+
+    const sw = readerContent.scrollWidth || pageWidth;
+    totalPages = Math.max(1, Math.ceil(sw / pageWidth));
+    if (currentPage >= totalPages) currentPage = totalPages - 1;
+    if (currentPage < 0) currentPage = 0;
+    applyTransform();
+    updateProgressUI();
+  }
+
+  function applyTransform() {
+    readerContent.style.transform = `translateX(${currentPage * pageWidth}px)`;
+  }
+
+  function goToPage(p) {
+    currentPage = Math.min(totalPages - 1, Math.max(0, p));
+    applyTransform();
+    updateProgressUI();
+    saveProgress();
+  }
+
+  function saveProgress() {
+    if (!currentBook) return;
+    currentBook.lastPage = currentPage;
+    currentBook.progress = totalPages <= 1 ? 0 : currentPage / (totalPages - 1);
+    currentBook.lastRead = Date.now();
+    saveBooks();
+  }
+
+  function getActiveChapter() {
+    if (!tocItems.length) return '';
+    // Calculate using logical page offset (immune to CSS transform transition delay)
+    const contentRight = readerContent.getBoundingClientRect().right;
+    const targetRight = contentRight - currentPage * pageWidth;
+    let active = tocItems[0].title;
+    for (const item of tocItems) {
+      const el = document.getElementById(item.id);
+      if (!el) continue;
+      // Offset from content start (right edge of page 0)
+      const offsetFromStart = contentRight - el.getBoundingClientRect().right;
+      if (offsetFromStart <= (currentPage + 1) * pageWidth) {
+        active = item.title;
+      }
+    }
+    return active;
+  }
+
+  function updateProgressUI() {
+    const pct = totalPages <= 1 ? 0 : Math.round((currentPage / (totalPages - 1)) * 100);
+    progressSlider.value = String(pct);
+    progressLabel.textContent = `${currentPage + 1} / ${totalPages}`;
+    progressChapter.textContent = getActiveChapter();
+    updateBookmarkIcon();
+  }
+
+  // --- Bookmarks ---
+  function findBookmark() {
+    return (currentBook?.bookmarks || []).find((b) => b.page === currentPage);
+  }
+  function updateBookmarkIcon() {
+    const bm = findBookmark();
+    $('bookmark-icon').textContent = bm ? '★' : '☆';
+    $('bookmark-icon').style.color = bm ? 'var(--accent)' : '';
+  }
+  function toggleBookmark() {
+    if (!currentBook) return;
+    const idx = currentBook.bookmarks.findIndex((b) => b.page === currentPage);
+    if (idx >= 0) {
+      currentBook.bookmarks.splice(idx, 1);
+      toast('ブックマークを解除しました');
+    } else {
+      currentBook.bookmarks.push({ id: 'bm_' + Date.now(), page: currentPage, chapter: getActiveChapter() });
+      toast(`ページ ${currentPage + 1} をブックマークに登録しました`);
+    }
+    saveBooks();
+    updateBookmarkIcon();
+    renderBookmarks();
+  }
+  function renderBookmarks() {
+    const panel = $('panel-bookmarks');
+    const list = [...(currentBook?.bookmarks || [])].sort((a, b) => a.page - b.page);
+    if (!list.length) { panel.innerHTML = '<p class="empty-state">ブックマークはまだありません。</p>'; return; }
+    panel.innerHTML = '';
+    list.forEach((bm) => {
+      const el = document.createElement('div');
+      el.className = 'saved-item';
+      el.innerHTML = `<div class="saved-item-top"><span>★ ページ ${bm.page + 1}</span><button class="icon-btn btn-rm">×</button></div><div class="saved-item-text">${esc(bm.chapter || '')}</div>`;
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('.btn-rm')) return;
+        goToPage(bm.page);
+        closeDrawer();
+      });
+      el.querySelector('.btn-rm').addEventListener('click', (e) => {
+        e.stopPropagation();
+        currentBook.bookmarks = currentBook.bookmarks.filter((x) => x.id !== bm.id);
+        saveBooks();
+        renderBookmarks();
+        updateBookmarkIcon();
+      });
+      panel.appendChild(el);
+    });
+  }
+
+  // --- Highlights ---
+  function applyAllHighlights() {
+    readerContent.querySelectorAll('mark.hl').forEach((m) => {
+      const p = m.parentNode;
+      while (m.firstChild) p.insertBefore(m.firstChild, m);
+      p.removeChild(m);
+      p.normalize();
+    });
+    (currentBook?.highlights || []).forEach(wrapHighlight);
+  }
+  function wrapHighlight(hl) {
+    const walker = document.createTreeWalker(readerContent, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const idx = node.nodeValue.indexOf(hl.text);
+      if (idx !== -1 && !node.parentElement.closest('mark.hl')) {
+        const range = document.createRange();
+        range.setStart(node, idx);
+        range.setEnd(node, idx + hl.text.length);
+        const mark = document.createElement('mark');
+        mark.className = 'hl';
+        mark.dataset.color = hl.color || 'yellow';
+        mark.addEventListener('click', (e) => { e.stopPropagation(); openNoteModal(hl, false); });
+        try { range.surroundContents(mark); } catch {}
+        return;
+      }
+    }
+  }
+  function addHighlight(text, color, note = '') {
+    const hl = {
+      id: 'hl_' + Date.now(),
+      text: text.trim(),
+      color: color || 'yellow',
+      note: note.trim(),
+      page: currentPage,
+      chapter: getActiveChapter()
+    };
+    currentBook.highlights.push(hl);
+    saveBooks();
+    wrapHighlight(hl);
+    renderHighlights();
+    toast('ハイライトを保存しました');
+  }
+  function renderHighlights() {
+    const listEl = $('highlights-list');
+    const list = [...(currentBook?.highlights || [])].sort((a, b) => a.page - b.page);
+    if (!list.length) { listEl.innerHTML = '<p class="empty-state">ハイライトはまだありません。</p>'; return; }
+    listEl.innerHTML = '';
+    list.forEach((hl) => {
+      const el = document.createElement('div');
+      el.className = 'saved-item';
+      el.innerHTML = `
+        <div class="saved-item-top"><span>ページ ${hl.page + 1}</span><button class="icon-btn btn-edit">✎</button></div>
+        <div class="saved-item-text" data-color="${hl.color}">${esc(hl.text)}</div>
+        ${hl.note ? `<div class="saved-item-note">${esc(hl.note)}</div>` : ''}
+      `;
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('.btn-edit')) { openNoteModal(hl, false); return; }
+        goToPage(hl.page);
+        closeDrawer();
+      });
+      listEl.appendChild(el);
+    });
+  }
+  function openNoteModal(data, isNew) {
+    editingHighlight = isNew ? null : data;
+    $('note-quote').textContent = data.text;
+    $('note-input').value = data.note || '';
+    $('note-delete').classList.toggle('hidden', isNew);
+    noteModal.dataset.color = data.color || 'yellow';
+    document.querySelectorAll('.note-colors .hl-color').forEach((b) =>
+      b.classList.toggle('active', b.dataset.color === noteModal.dataset.color)
+    );
+    noteModal.classList.remove('hidden');
+  }
+  function exportNotes() {
+    if (!currentBook) return;
+    const lines = [`# ${currentBook.title} — 読書メモ`, ''];
+    if (currentBook.bookmarks.length) {
+      lines.push('## ブックマーク', '');
+      currentBook.bookmarks.forEach((b) => lines.push(`- ページ ${b.page + 1} — ${b.chapter}`));
+      lines.push('');
+    }
+    if (currentBook.highlights.length) {
+      lines.push('## ハイライト', '');
+      currentBook.highlights.forEach((h) => {
+        lines.push(`> ${h.text}`);
+        if (h.note) lines.push(`- **メモ**: ${h.note}`);
+        lines.push(`- *ページ ${h.page + 1}*`, '');
+      });
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/markdown' }));
+    a.download = `${currentBook.title}_notes.md`;
+    a.click();
+  }
+
+  // --- TOC ---
+  function renderToc() {
+    const panel = $('panel-toc');
+    if (!tocItems.length) { panel.innerHTML = '<p class="empty-state">見出しがありません。</p>'; return; }
+    panel.innerHTML = '';
+    tocItems.forEach((item) => {
+      const btn = document.createElement('button');
+      btn.className = `toc-item level-${item.level}`;
+      btn.textContent = item.title;
+      btn.addEventListener('click', () => {
+        const el = document.getElementById(item.id);
+        if (el) {
+          const w = viewport.clientWidth || 1;
+          const idx = Math.floor(Math.abs(readerContent.getBoundingClientRect().right - el.getBoundingClientRect().right) / w);
+          goToPage(idx);
+        }
+        closeDrawer();
+      });
+      panel.appendChild(btn);
+    });
+  }
+
+  // --- Drawer ---
+  function openDrawer() { $('side-drawer').classList.remove('hidden'); $('drawer-backdrop').classList.remove('hidden'); }
+  function closeDrawer() { $('side-drawer').classList.add('hidden'); $('drawer-backdrop').classList.add('hidden'); }
+
+  // --- Google Drive Picker ---
+  function loadScript(src) {
+    return new Promise((res, rej) => {
+      if (document.querySelector(`script[src="${src}"]`)) return res();
+      const s = document.createElement('script');
+      s.src = src; s.onload = res; s.onerror = rej;
+      document.head.appendChild(s);
+    });
+  }
+  async function openGoogleDrivePicker() {
+    const cfg = readJSON(GDRIVE_KEY, {});
+    if (!cfg.clientId || !cfg.apiKey) {
+      $('gd-client-id').value = cfg.clientId || '';
+      $('gd-api-key').value = cfg.apiKey || '';
+      $('gdrive-config-modal').classList.remove('hidden');
+      return;
+    }
+    try {
+      await loadScript('https://accounts.google.com/gsi/client');
+      await loadScript('https://apis.google.com/js/api.js');
+      const tokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: cfg.clientId,
+        scope: 'https://www.googleapis.com/auth/drive.readonly',
+        callback: (resp) => {
+          if (resp.error) { toast('Google認証に失敗しました'); return; }
+          gapi.load('picker', () => {
+            const view = new google.picker.DocsView()
+              .setIncludeFolders(true)
+              .setSelectFolderEnabled(false)
+              .setMimeTypes('text/markdown,text/plain');
+            new google.picker.PickerBuilder()
+              .setOAuthToken(resp.access_token)
+              .setDeveloperKey(cfg.apiKey)
+              .addView(view)
+              .setCallback(async (data) => {
+                if (data.action === google.picker.Action.PICKED) {
+                  const doc = data.docs[0];
+                  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${doc.id}?alt=media`, {
+                    headers: { Authorization: `Bearer ${resp.access_token}` }
+                  });
+                  const text = await r.text();
+                  addBookFromText(doc.name, text, text.length);
+                }
+              })
+              .build()
+              .setVisible(true);
+          });
+        }
+      });
+      tokenClient.requestAccessToken({ prompt: '' });
+    } catch {
+      toast('Googleドライブの読み込みに失敗しました');
+    }
+  }
+
+  // --- Events ---
+  $('btn-gdrive').addEventListener('click', openGoogleDrivePicker);
+  $('btn-gdrive-config').addEventListener('click', () => {
+    const cfg = readJSON(GDRIVE_KEY, {});
+    $('gd-client-id').value = cfg.clientId || '';
+    $('gd-api-key').value = cfg.apiKey || '';
+    $('gdrive-config-modal').classList.remove('hidden');
+  });
+  $('gd-cancel').addEventListener('click', () => $('gdrive-config-modal').classList.add('hidden'));
+  $('gd-save').addEventListener('click', () => {
+    localStorage.setItem(GDRIVE_KEY, JSON.stringify({
+      clientId: $('gd-client-id').value.trim(),
+      apiKey: $('gd-api-key').value.trim()
+    }));
+    $('gdrive-config-modal').classList.add('hidden');
+    toast('Googleドライブ設定を保存しました');
+  });
+
+  $('file-input').addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    if (f) addBookFromText(f.name, await f.text(), f.size);
+    e.target.value = '';
+  });
+  const dz = $('drop-zone');
+  dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('dragover'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+  dz.addEventListener('drop', async (e) => {
+    e.preventDefault(); dz.classList.remove('dragover');
+    const f = e.dataTransfer.files[0];
+    if (f) addBookFromText(f.name, await f.text(), f.size);
+  });
+
+  $('btn-back').addEventListener('click', closeReader);
+  $('btn-prev').addEventListener('click', () => goToPage(currentPage - 1));
+  $('btn-next').addEventListener('click', () => goToPage(currentPage + 1));
+  $('reader-stage').addEventListener('click', (e) => {
+    if (!readerView.classList.contains('active')) return;
+    if (e.target.closest('a, button, mark.hl')) return;
+    const sel = window.getSelection();
+    if (sel && sel.toString().trim().length > 0) return;
+    const rect = $('reader-stage').getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    if (x < rect.width * 0.25) goToPage(currentPage + 1);
+    else if (x > rect.width * 0.75) goToPage(currentPage - 1);
+  });
+  $('btn-bookmark').addEventListener('click', toggleBookmark);
+  $('btn-drawer').addEventListener('click', openDrawer);
+  $('btn-drawer-close').addEventListener('click', closeDrawer);
+  $('drawer-backdrop').addEventListener('click', closeDrawer);
+  $('btn-export-notes').addEventListener('click', exportNotes);
+
+  document.querySelectorAll('.drawer-tab').forEach((t) =>
+    t.addEventListener('click', () => {
+      document.querySelectorAll('.drawer-tab').forEach((x) => x.classList.toggle('active', x === t));
+      document.querySelectorAll('.drawer-panel').forEach((p) => p.classList.toggle('active', p.id === `panel-${t.dataset.tab}`));
+    })
+  );
+
+  $('btn-settings').addEventListener('click', (e) => { e.stopPropagation(); $('settings-popover').classList.toggle('hidden'); });
+  $('font-dec').addEventListener('click', () => { settings.fontSize = Math.max(13, settings.fontSize - 1); applySettings(); });
+  $('font-inc').addEventListener('click', () => { settings.fontSize = Math.min(28, settings.fontSize + 1); applySettings(); });
+  $('line-height-slider').addEventListener('input', (e) => { settings.lineHeight = parseFloat(e.target.value); applySettings(); });
+
+  progressSlider.addEventListener('input', (e) => {
+    const pct = parseInt(e.target.value, 10) / 100;
+    goToPage(Math.round(pct * Math.max(0, totalPages - 1)));
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (!readerView.classList.contains('active')) return;
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+    if (e.key === 'ArrowLeft' || e.key === ' ') { e.preventDefault(); goToPage(currentPage + 1); }
+    if (e.key === 'ArrowRight') { e.preventDefault(); goToPage(currentPage - 1); }
+  });
+  let wheelLock = false;
+  $('reader-stage').addEventListener('wheel', (e) => {
+    if (!readerView.classList.contains('active')) return;
+    e.preventDefault();
+    if (wheelLock) return;
+    const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? -e.deltaX : e.deltaY;
+    if (Math.abs(d) < 12) return;
+    wheelLock = true;
+    if (d > 0) goToPage(currentPage + 1);
+    else goToPage(currentPage - 1);
+    setTimeout(() => { wheelLock = false; }, 280);
+  }, { passive: false });
+
+  // Touch swipe page turning (mobile)
+  let touchStartX = 0, touchStartY = 0;
+  $('reader-stage').addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    touchStartX = e.touches[0].clientX;
+    touchStartY = e.touches[0].clientY;
+  }, { passive: true });
+  $('reader-stage').addEventListener('touchend', (e) => {
+    if (!readerView.classList.contains('active') || e.changedTouches.length !== 1) return;
+    const sel = window.getSelection();
+    if (sel && sel.toString().trim().length > 0) return;
+    const dx = e.changedTouches[0].clientX - touchStartX;
+    const dy = e.changedTouches[0].clientY - touchStartY;
+    const absX = Math.abs(dx), absY = Math.abs(dy);
+    if (Math.max(absX, absY) < 40) return;
+    if (absX >= absY) {
+      if (dx > 0) goToPage(currentPage + 1);
+      else goToPage(currentPage - 1);
+    } else {
+      if (dy < 0) goToPage(currentPage + 1);
+      else goToPage(currentPage - 1);
+    }
+  }, { passive: true });
+  window.addEventListener('resize', () => { if (currentBook) updatePagination(); });
+
+  // Selection -> Highlight toolbar
+  document.addEventListener('selectionchange', () => {
+    if (!readerView.classList.contains('active')) return;
+    const sel = window.getSelection();
+    const text = sel ? sel.toString().trim() : '';
+    if (!text || !readerContent.contains(sel.anchorNode)) {
+      hlToolbar.classList.add('hidden');
+      return;
+    }
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    pendingSelection = { text };
+    hlToolbar.classList.remove('hidden');
+    hlToolbar.style.top = `${Math.max(54, rect.top - 44)}px`;
+    hlToolbar.style.left = `${Math.min(window.innerWidth - 210, Math.max(10, rect.left))}px`;
+  });
+  hlToolbar.querySelectorAll('.hl-color').forEach((b) => {
+    b.addEventListener('mousedown', (e) => e.preventDefault());
+    b.addEventListener('click', () => {
+      if (!pendingSelection) return;
+      addHighlight(pendingSelection.text, b.dataset.color);
+      window.getSelection().removeAllRanges();
+      hlToolbar.classList.add('hidden');
+    });
+  });
+  $('hl-note-btn').addEventListener('mousedown', (e) => e.preventDefault());
+  $('hl-note-btn').addEventListener('click', () => {
+    if (!pendingSelection) return;
+    hlToolbar.classList.add('hidden');
+    openNoteModal({ text: pendingSelection.text, color: 'yellow', note: '' }, true);
+  });
+  document.querySelectorAll('.note-colors .hl-color').forEach((b) =>
+    b.addEventListener('click', () => {
+      noteModal.dataset.color = b.dataset.color;
+      document.querySelectorAll('.note-colors .hl-color').forEach((x) => x.classList.toggle('active', x === b));
+    })
+  );
+  $('note-cancel').addEventListener('click', () => noteModal.classList.add('hidden'));
+  $('note-delete').addEventListener('click', () => {
+    if (!editingHighlight) return;
+    currentBook.highlights = currentBook.highlights.filter((h) => h.id !== editingHighlight.id);
+    saveBooks();
+    applyAllHighlights();
+    renderHighlights();
+    noteModal.classList.add('hidden');
+    toast('削除しました');
+  });
+  $('note-save').addEventListener('click', () => {
+    const color = noteModal.dataset.color || 'yellow';
+    const note = $('note-input').value;
+    if (editingHighlight) {
+      editingHighlight.color = color;
+      editingHighlight.note = note.trim();
+      saveBooks();
+      applyAllHighlights();
+      renderHighlights();
+    } else if (pendingSelection) {
+      addHighlight(pendingSelection.text, color, note);
+      window.getSelection().removeAllRanges();
+    }
+    noteModal.classList.add('hidden');
+  });
+
+  applySettings();
+  (async () => {
+    books = await loadAllBooks();
+    renderLibrary();
+    const lastId = localStorage.getItem(LAST_BOOK_KEY);
+    if (lastId) {
+      const target = books.find((b) => b.id === lastId);
+      if (target) openBook(target);
+    }
+  })();
+})();
+</script>
+</body>
+</html>
