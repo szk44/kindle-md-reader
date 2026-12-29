@@ -176,16 +176,18 @@
     touch-action: none;
   }
   .reader-content {
-    display: block;
+    position: absolute;
+    top: 0;
+    right: 0;
     height: 100%;
-    width: 100%;
+    width: max-content;
     writing-mode: vertical-rl;
     text-orientation: mixed;
     font-family: var(--font-serif);
     font-size: var(--reader-size);
     line-height: var(--reader-line);
     color: var(--text);
-    transition: transform 0.22s ease;
+    transition: transform 0.2s ease;
     word-break: break-word;
   }
   .reader-content h1, .reader-content h2, .reader-content h3, .reader-content h4 {
@@ -454,9 +456,7 @@
         <p class="subtitle">白背景・黒文字・ページ遷移・ハイライト＆ブックマーク対応</p>
       </div>
       <div class="lib-actions">
-        <button id="btn-gdrive" class="btn btn-primary">Googleドライブから選択</button>
-        <button id="btn-gdrive-config" class="btn btn-sm" title="Googleドライブ設定">⚙</button>
-        <label class="btn" for="file-input">端末の .md を開く</label>
+        <label class="btn btn-primary" for="file-input">端末の .md を開く</label>
         <input type="file" id="file-input" accept=".md,.markdown,.txt" hidden />
       </div>
     </header>
@@ -570,23 +570,6 @@
     </div>
   </div>
 
-  <!-- Google Drive Config Modal -->
-  <div id="gdrive-config-modal" class="modal hidden">
-    <div class="modal-card">
-      <h3>Googleドライブ連携設定</h3>
-      <p class="hint">
-        Google Cloud Console で作成した OAuth クライアントID と APIキー（Google Drive API / Picker API 有効）を入力してください。未設定の場合は「端末の .md を開く」も利用できます。
-      </p>
-      <input type="text" id="gd-client-id" placeholder="OAuth Client ID (例: xxx.apps.googleusercontent.com)" />
-      <input type="text" id="gd-api-key" placeholder="API Key (Picker用)" />
-      <div class="modal-actions">
-        <div class="spacer"></div>
-        <button id="gd-cancel" class="btn">閉じる</button>
-        <button id="gd-save" class="btn btn-primary">保存</button>
-      </div>
-    </div>
-  </div>
-
   <div id="toast" class="toast hidden"></div>
 
 <script>
@@ -595,7 +578,6 @@
 
   const BOOKS_KEY = 'vkindle_books_v1';
   const SETTINGS_KEY = 'vkindle_settings_v1';
-  const GDRIVE_KEY = 'vkindle_gdrive_cfg_v1';
 
   const $ = (id) => document.getElementById(id);
   const libraryView = $('library-view');
@@ -853,28 +835,104 @@
   }
 
   let pageWidth = 1;
+  let pages = [{ offset: 0, width: 1 }]; // exact { offset from contentRight, width } per page
+
+  // Measure actual rendered vertical line columns using Range.getClientRects()
+  // so no character is EVER sliced at either page edge even on page 10, 100, or 695.
+  function computeExactPages(availW) {
+    const cRect = readerContent.getBoundingClientRect();
+    const contentRight = cRect.right;
+
+    // Collect every vertical column [colStart (offset from right), colEnd (offset from right)]
+    const cols = [];
+    const range = document.createRange();
+    const walker = document.createTreeWalker(readerContent, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (!node.nodeValue || !node.nodeValue.trim()) continue;
+      range.selectNodeContents(node);
+      const rects = range.getClientRects();
+      for (let i = 0; i < rects.length; i++) {
+        const r = rects[i];
+        if (r.width < 1 || r.height < 1) continue;
+        // Convert screen coords to positive offsets measured leftward from contentRight
+        const start = contentRight - r.right;
+        const end = contentRight - r.left;
+        cols.push({ start, end });
+      }
+    }
+
+    if (!cols.length) {
+      return [{ offset: 0, width: availW }];
+    }
+
+    // Sort by start offset ascending (rightmost column first)
+    cols.sort((a, b) => a.start - b.start);
+
+    // Merge overlapping rects belonging to the same vertical line column
+    const merged = [];
+    for (const c of cols) {
+      const last = merged[merged.length - 1];
+      if (last && c.start < last.end - 2) {
+        if (c.end > last.end) last.end = c.end;
+      } else {
+        merged.push({ start: c.start, end: c.end });
+      }
+    }
+
+    // Greedily pack intact vertical lines into pages that never exceed availW
+    const result = [];
+    let pStart = merged[0].start;
+    let pEnd = merged[0].end;
+    const pad = 4; // subtle safety cushion around glyph edges
+
+    for (let i = 1; i < merged.length; i++) {
+      const col = merged[i];
+      if (col.end - pStart + pad * 2 <= availW) {
+        pEnd = col.end;
+      } else {
+        result.push({
+          offset: Math.max(0, pStart - pad),
+          width: Math.min(availW, Math.max(40, pEnd - pStart + pad * 2))
+        });
+        pStart = col.start;
+        pEnd = col.end;
+      }
+    }
+    result.push({
+      offset: Math.max(0, pStart - pad),
+      width: Math.min(availW, Math.max(40, pEnd - pStart + pad * 2))
+    });
+    return result;
+  }
 
   function updatePagination() {
     const stageStyle = getComputedStyle($('reader-stage'));
     const padL = parseFloat(stageStyle.paddingLeft) || 0;
     const padR = parseFloat(stageStyle.paddingRight) || 0;
-    const availW = Math.max(120, ($('reader-stage').clientWidth || window.innerWidth) - padL - padR);
-    const linePitch = Math.max(16, settings.fontSize * settings.lineHeight);
-    const linesPerPage = Math.max(1, Math.floor(availW / linePitch));
-    pageWidth = Math.floor(linesPerPage * linePitch);
-    viewport.style.width = `${pageWidth}px`;
-    readerContent.style.width = `${pageWidth}px`;
+    const availW = Math.max(120, Math.floor(($('reader-stage').clientWidth || window.innerWidth) - padL - padR));
+    pageWidth = availW;
 
-    const sw = readerContent.scrollWidth || pageWidth;
-    totalPages = Math.max(1, Math.ceil(sw / pageWidth));
+    // Temporarily reset transform for accurate measurement
+    const prevTransition = readerContent.style.transition;
+    readerContent.style.transition = 'none';
+    readerContent.style.transform = 'translateX(0px)';
+
+    pages = computeExactPages(availW);
+    totalPages = Math.max(1, pages.length);
     if (currentPage >= totalPages) currentPage = totalPages - 1;
     if (currentPage < 0) currentPage = 0;
+
     applyTransform();
+    readerContent.offsetHeight; // force reflow
+    readerContent.style.transition = prevTransition;
     updateProgressUI();
   }
 
   function applyTransform() {
-    readerContent.style.transform = `translateX(${currentPage * pageWidth}px)`;
+    const p = pages[currentPage] || { offset: 0, width: pageWidth };
+    viewport.style.width = `${p.width}px`;
+    readerContent.style.transform = `translateX(${p.offset}px)`;
   }
 
   function goToPage(p) {
@@ -894,16 +952,14 @@
 
   function getActiveChapter() {
     if (!tocItems.length) return '';
-    // Calculate using logical page offset (immune to CSS transform transition delay)
     const contentRight = readerContent.getBoundingClientRect().right;
-    const targetRight = contentRight - currentPage * pageWidth;
+    const curOffset = (pages[currentPage] ? pages[currentPage].offset : 0) + (pages[currentPage] ? pages[currentPage].width : pageWidth);
     let active = tocItems[0].title;
     for (const item of tocItems) {
       const el = document.getElementById(item.id);
       if (!el) continue;
-      // Offset from content start (right edge of page 0)
       const offsetFromStart = contentRight - el.getBoundingClientRect().right;
-      if (offsetFromStart <= (currentPage + 1) * pageWidth) {
+      if (offsetFromStart <= curOffset + 10) {
         active = item.title;
       }
     }
@@ -1075,8 +1131,9 @@
       btn.addEventListener('click', () => {
         const el = document.getElementById(item.id);
         if (el) {
-          const w = viewport.clientWidth || 1;
-          const idx = Math.floor(Math.abs(readerContent.getBoundingClientRect().right - el.getBoundingClientRect().right) / w);
+          const offsetFromStart = readerContent.getBoundingClientRect().right - el.getBoundingClientRect().right;
+          let idx = pages.findIndex((p) => p.offset + p.width > offsetFromStart + 4);
+          if (idx < 0) idx = Math.max(0, pages.length - 1);
           goToPage(idx);
         }
         closeDrawer();
@@ -1089,78 +1146,7 @@
   function openDrawer() { $('side-drawer').classList.remove('hidden'); $('drawer-backdrop').classList.remove('hidden'); }
   function closeDrawer() { $('side-drawer').classList.add('hidden'); $('drawer-backdrop').classList.add('hidden'); }
 
-  // --- Google Drive Picker ---
-  function loadScript(src) {
-    return new Promise((res, rej) => {
-      if (document.querySelector(`script[src="${src}"]`)) return res();
-      const s = document.createElement('script');
-      s.src = src; s.onload = res; s.onerror = rej;
-      document.head.appendChild(s);
-    });
-  }
-  async function openGoogleDrivePicker() {
-    const cfg = readJSON(GDRIVE_KEY, {});
-    if (!cfg.clientId || !cfg.apiKey) {
-      $('gd-client-id').value = cfg.clientId || '';
-      $('gd-api-key').value = cfg.apiKey || '';
-      $('gdrive-config-modal').classList.remove('hidden');
-      return;
-    }
-    try {
-      await loadScript('https://accounts.google.com/gsi/client');
-      await loadScript('https://apis.google.com/js/api.js');
-      const tokenClient = google.accounts.oauth2.initTokenClient({
-        client_id: cfg.clientId,
-        scope: 'https://www.googleapis.com/auth/drive.readonly',
-        callback: (resp) => {
-          if (resp.error) { toast('Google認証に失敗しました'); return; }
-          gapi.load('picker', () => {
-            const view = new google.picker.DocsView()
-              .setIncludeFolders(true)
-              .setSelectFolderEnabled(false)
-              .setMimeTypes('text/markdown,text/plain');
-            new google.picker.PickerBuilder()
-              .setOAuthToken(resp.access_token)
-              .setDeveloperKey(cfg.apiKey)
-              .addView(view)
-              .setCallback(async (data) => {
-                if (data.action === google.picker.Action.PICKED) {
-                  const doc = data.docs[0];
-                  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${doc.id}?alt=media`, {
-                    headers: { Authorization: `Bearer ${resp.access_token}` }
-                  });
-                  const text = await r.text();
-                  addBookFromText(doc.name, text, text.length);
-                }
-              })
-              .build()
-              .setVisible(true);
-          });
-        }
-      });
-      tokenClient.requestAccessToken({ prompt: '' });
-    } catch {
-      toast('Googleドライブの読み込みに失敗しました');
-    }
-  }
-
   // --- Events ---
-  $('btn-gdrive').addEventListener('click', openGoogleDrivePicker);
-  $('btn-gdrive-config').addEventListener('click', () => {
-    const cfg = readJSON(GDRIVE_KEY, {});
-    $('gd-client-id').value = cfg.clientId || '';
-    $('gd-api-key').value = cfg.apiKey || '';
-    $('gdrive-config-modal').classList.remove('hidden');
-  });
-  $('gd-cancel').addEventListener('click', () => $('gdrive-config-modal').classList.add('hidden'));
-  $('gd-save').addEventListener('click', () => {
-    localStorage.setItem(GDRIVE_KEY, JSON.stringify({
-      clientId: $('gd-client-id').value.trim(),
-      apiKey: $('gd-api-key').value.trim()
-    }));
-    $('gdrive-config-modal').classList.add('hidden');
-    toast('Googleドライブ設定を保存しました');
-  });
 
   $('file-input').addEventListener('change', async (e) => {
     const f = e.target.files[0];
