@@ -1,6 +1,6 @@
 {
-  "name": "Kindle MD Reader",
-  "short_name": "KindleMD",
+  "name": "md-reader",
+  "short_name": "md-reader",
   "description": "縦書きMarkdownリーダー（ハイライト・ブックマーク対応）",
   "start_url": "./",
   "scope": "./",
