@@ -680,12 +680,23 @@
     toastTimer = setTimeout(() => t.classList.add('hidden'), 2200);
   }
   function applySettings() {
+    const anchor = (currentBook && readerView.classList.contains('active') && pages.length > 1)
+      ? getCurrentPageAnchor()
+      : null;
     document.documentElement.style.setProperty('--reader-size', `${settings.fontSize}px`);
     document.documentElement.style.setProperty('--reader-line', String(settings.lineHeight));
     $('font-size-val').textContent = `${settings.fontSize}px`;
     $('line-height-slider').value = String(settings.lineHeight);
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-    if (currentBook) requestAnimationFrame(() => updatePagination());
+    if (currentBook) {
+      requestAnimationFrame(() => {
+        updatePagination();
+        if (anchor && typeof anchor.textOffset === 'number') {
+          const p = findPageForCharOffset(anchor.textOffset);
+          if (p !== null) goToPage(p);
+        }
+      });
+    }
   }
 
   // --- Lightweight Markdown Parser ---
@@ -913,6 +924,109 @@
     return result;
   }
 
+  function findPageIndexForOffset(offsetFromStart) {
+    if (!pages.length) return 0;
+    for (let i = 0; i < pages.length; i++) {
+      if (pages[i].offset + pages[i].width > offsetFromStart + 2) return i;
+    }
+    return pages.length - 1;
+  }
+
+  function getCurrentPageAnchor() {
+    const p = pages[currentPage] || { offset: 0, width: pageWidth };
+    const contentRight = readerContent.getBoundingClientRect().right;
+    const walker = document.createTreeWalker(readerContent, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let charCount = 0;
+    let node;
+    while ((node = walker.nextNode())) {
+      const len = node.nodeValue ? node.nodeValue.length : 0;
+      if (len && node.nodeValue.trim()) {
+        range.selectNodeContents(node);
+        const rects = range.getClientRects();
+        for (let i = 0; i < rects.length; i++) {
+          const start = contentRight - rects[i].right;
+          if (start >= p.offset - 2) {
+            return {
+              textOffset: charCount,
+              snippet: node.nodeValue.trim().slice(0, 22)
+            };
+          }
+        }
+      }
+      charCount += len;
+    }
+    return { textOffset: 0, snippet: '' };
+  }
+
+  function findPageForCharOffset(targetOffset) {
+    if (typeof targetOffset !== 'number' || targetOffset < 0) return null;
+    const contentRight = readerContent.getBoundingClientRect().right;
+    const walker = document.createTreeWalker(readerContent, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let charCount = 0;
+    let node;
+    while ((node = walker.nextNode())) {
+      const len = node.nodeValue ? node.nodeValue.length : 0;
+      if (charCount + len >= targetOffset && len > 0) {
+        const localIdx = Math.max(0, Math.min(len - 1, targetOffset - charCount));
+        try {
+          range.setStart(node, localIdx);
+          range.setEnd(node, Math.min(len, localIdx + 1));
+          const r = range.getBoundingClientRect();
+          if (r.width > 0 || r.height > 0) {
+            const offsetFromStart = contentRight - r.right;
+            return findPageIndexForOffset(offsetFromStart);
+          }
+        } catch {}
+      }
+      charCount += len;
+    }
+    return null;
+  }
+
+  function recomputeSavedPages() {
+    if (!currentBook || !pages.length) return;
+    const contentRight = readerContent.getBoundingClientRect().right;
+    let changed = false;
+
+    // Recalculate bookmark page numbers from exact text anchors
+    (currentBook.bookmarks || []).forEach((bm) => {
+      let newPage = null;
+      if (typeof bm.textOffset === 'number') {
+        newPage = findPageForCharOffset(bm.textOffset);
+      } else if (typeof bm.progress === 'number') {
+        newPage = Math.round(bm.progress * Math.max(0, totalPages - 1));
+      }
+      if (newPage !== null && newPage !== bm.page) {
+        bm.page = newPage;
+        bm.progress = totalPages <= 1 ? 0 : newPage / (totalPages - 1);
+        changed = true;
+      }
+    });
+
+    // Recalculate highlight page numbers from DOM <mark.hl> elements
+    (currentBook.highlights || []).forEach((hl) => {
+      const mark = readerContent.querySelector(`mark.hl[data-id="${hl.id}"]`);
+      let newPage = null;
+      if (mark) {
+        const offsetFromStart = contentRight - mark.getBoundingClientRect().right;
+        newPage = findPageIndexForOffset(offsetFromStart);
+      } else if (typeof hl.progress === 'number') {
+        newPage = Math.round(hl.progress * Math.max(0, totalPages - 1));
+      }
+      if (newPage !== null && newPage !== hl.page) {
+        hl.page = newPage;
+        hl.progress = totalPages <= 1 ? 0 : newPage / (totalPages - 1);
+        changed = true;
+      }
+    });
+
+    if (changed) saveBooks();
+    renderBookmarks();
+    renderHighlights();
+  }
+
   function updatePagination() {
     const stageStyle = getComputedStyle($('reader-stage'));
     const padL = parseFloat(stageStyle.paddingLeft) || 0;
@@ -929,6 +1043,9 @@
     totalPages = Math.max(1, pages.length);
     if (currentPage >= totalPages) currentPage = totalPages - 1;
     if (currentPage < 0) currentPage = 0;
+
+    // Recompute bookmark & highlight page numbers while transform is 0px (exact coordinates)
+    recomputeSavedPages();
 
     applyTransform();
     readerContent.offsetHeight; // force reflow
@@ -997,7 +1114,15 @@
       currentBook.bookmarks.splice(idx, 1);
       toast('ブックマークを解除しました');
     } else {
-      currentBook.bookmarks.push({ id: 'bm_' + Date.now(), page: currentPage, chapter: getActiveChapter() });
+      const anchor = getCurrentPageAnchor();
+      currentBook.bookmarks.push({
+        id: 'bm_' + Date.now(),
+        page: currentPage,
+        progress: totalPages <= 1 ? 0 : currentPage / (totalPages - 1),
+        textOffset: anchor.textOffset,
+        snippet: anchor.snippet,
+        chapter: getActiveChapter()
+      });
       toast(`ページ ${currentPage + 1} をブックマークに登録しました`);
     }
     saveBooks();
@@ -1012,10 +1137,23 @@
     list.forEach((bm) => {
       const el = document.createElement('div');
       el.className = 'saved-item';
-      el.innerHTML = `<div class="saved-item-top"><span>★ ページ ${bm.page + 1}</span><button class="icon-btn btn-rm">×</button></div><div class="saved-item-text">${esc(bm.chapter || '')}</div>`;
+      const label = bm.snippet ? `${bm.chapter ? bm.chapter + ' — ' : ''}${bm.snippet}…` : (bm.chapter || `ページ ${bm.page + 1}`);
+      el.innerHTML = `<div class="saved-item-top"><span>★ ページ ${bm.page + 1}</span><button class="icon-btn btn-rm">×</button></div><div class="saved-item-text">${esc(label)}</div>`;
       el.addEventListener('click', (e) => {
         if (e.target.closest('.btn-rm')) return;
-        goToPage(bm.page);
+        let targetPage = bm.page;
+        if (typeof bm.textOffset === 'number') {
+          const prevTransition = readerContent.style.transition;
+          readerContent.style.transition = 'none';
+          readerContent.style.transform = 'translateX(0px)';
+          const recalc = findPageForCharOffset(bm.textOffset);
+          readerContent.style.transition = prevTransition;
+          if (recalc !== null) {
+            targetPage = recalc;
+            bm.page = recalc;
+          }
+        }
+        goToPage(targetPage);
         closeDrawer();
       });
       el.querySelector('.btn-rm').addEventListener('click', (e) => {
@@ -1050,6 +1188,7 @@
         range.setEnd(node, idx + hl.text.length);
         const mark = document.createElement('mark');
         mark.className = 'hl';
+        mark.dataset.id = hl.id;
         mark.dataset.color = hl.color || 'yellow';
         mark.addEventListener('click', (e) => { e.stopPropagation(); openNoteModal(hl, false); });
         try { range.surroundContents(mark); } catch {}
