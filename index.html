@@ -185,10 +185,23 @@
     overflow: hidden;
     background: var(--bg);
     user-select: text;
+    -webkit-user-select: text;
+    -webkit-touch-callout: none;
     display: flex;
     align-items: stretch;
     justify-content: center;
-    padding: 32px 36px 36px;
+    padding: 60px 36px 60px;
+  }
+  .page-corner {
+    position: fixed;
+    right: 20px;
+    bottom: max(env(safe-area-inset-bottom), 16px);
+    font-size: 11px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+    z-index: 10;
+    opacity: 0.75;
   }
   .reader-viewport {
     position: relative;
@@ -466,7 +479,7 @@
 
   @media (max-width: 600px) {
     .progress-chapter { display: none; }
-    .reader-stage { padding: 22px 24px 28px; }
+    .reader-stage { padding: 58px 24px 58px; }
   }
 </style>
 </head>
@@ -501,7 +514,6 @@
         <span id="reader-book-title" class="reader-title"></span>
       </div>
       <div class="topbar-right">
-        <span id="progress-label" class="topbar-page">1 / 1</span>
         <button id="btn-bookmark" class="icon-btn" title="このページをブックマークに登録"><span id="bookmark-icon">☆</span></button>
         <button id="btn-settings" class="icon-btn" title="文字設定">Aa</button>
       </div>
@@ -512,6 +524,7 @@
         <article id="reader-content" class="reader-content"></article>
       </div>
     </main>
+    <div id="progress-label" class="page-corner">1 / 1</div>
 
     <!-- Drawer -->
     <div id="drawer-backdrop" class="backdrop hidden"></div>
@@ -1369,6 +1382,17 @@
     pop.classList.toggle('hidden');
     if (!pop.classList.contains('hidden')) clearTimeout(topbarTimer);
     else scheduleTopbarHide();
+  });
+  document.addEventListener('click', (e) => {
+    const pop = $('settings-popover');
+    if (!pop.classList.contains('hidden') && !e.target.closest('#settings-popover') && !e.target.closest('#btn-settings')) {
+      pop.classList.add('hidden');
+      scheduleTopbarHide();
+    }
+  });
+  // Suppress Android/browser long-press context menu ("Search in Chrome", etc.) inside reader
+  $('reader-stage').addEventListener('contextmenu', (e) => {
+    e.preventDefault();
   });
   $('font-dec').addEventListener('click', () => { settings.fontSize = Math.max(13, settings.fontSize - 1); applySettings(); });
   $('font-inc').addEventListener('click', () => { settings.fontSize = Math.min(28, settings.fontSize + 1); applySettings(); });
