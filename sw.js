@@ -1,4 +1,4 @@
-const CACHE_NAME = 'md-reader-v7';
+const CACHE_NAME = 'md-reader-v8';
 const ASSETS = [
   './',
   './index.html',
@@ -10,7 +10,9 @@ const ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' })))
+    )
   );
   self.skipWaiting();
 });
@@ -26,13 +28,40 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  const req = event.request;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+
+  // Network-first for HTML & manifest so updates always arrive immediately when online
+  const isDocOrManifest =
+    req.mode === 'navigate' ||
+    url.pathname.endsWith('.html') ||
+    url.pathname.endsWith('/') ||
+    url.pathname.endsWith('manifest.json');
+
+  if (isDocOrManifest) {
+    event.respondWith(
+      fetch(new Request(req, { cache: 'no-cache' }))
+        .then((res) => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(req))
+    );
+    return;
+  }
+
+  // Cache-first for static icons
   event.respondWith(
-    caches.match(event.request).then((cached) =>
+    caches.match(req).then((cached) =>
       cached ||
-      fetch(event.request).then((res) => {
-        if (res.ok && event.request.url.startsWith(self.location.origin)) {
+      fetch(req).then((res) => {
+        if (res.ok) {
           const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
         }
         return res;
       })
