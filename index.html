@@ -192,6 +192,17 @@
   }
   .page-corner {
     position: fixed;
+    left: 20px;
+    bottom: max(env(safe-area-inset-bottom), 16px);
+    font-size: 11px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+    z-index: 10;
+    opacity: 0.75;
+  }
+  .percent-corner {
+    position: fixed;
     right: 20px;
     bottom: max(env(safe-area-inset-bottom), 16px);
     font-size: 11px;
@@ -526,6 +537,7 @@
       </div>
     </main>
     <div id="progress-label" class="page-corner">1 / 1</div>
+    <div id="progress-percent" class="percent-corner">0%</div>
 
     <!-- Drawer -->
     <div id="drawer-backdrop" class="backdrop hidden"></div>
@@ -617,6 +629,7 @@
   const hlToolbar = $('highlight-toolbar');
   const noteModal = $('note-modal');
   const progressLabel = $('progress-label');
+  const progressPercent = $('progress-percent');
   const readerTopbar = $('reader-topbar');
   let topbarTimer = null;
 
@@ -1152,6 +1165,8 @@
 
   function updateProgressUI() {
     progressLabel.textContent = `${currentPage + 1} / ${totalPages}`;
+    const pct = totalPages <= 1 ? 0 : Math.round((currentPage / (totalPages - 1)) * 100);
+    progressPercent.textContent = `${pct}%`;
     updateBookmarkIcon();
   }
 
