@@ -140,17 +140,33 @@
 
   /* Reader */
   .reader-topbar {
-    position: sticky;
+    position: fixed;
     top: 0;
+    left: 0;
+    right: 0;
     min-height: 52px;
     padding: max(env(safe-area-inset-top), 6px) 10px 4px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     border-bottom: 1px solid var(--border);
-    background: #fff;
-    flex-shrink: 0;
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
     z-index: 20;
+    transition: transform 0.22s ease, opacity 0.22s ease;
+  }
+  .reader-topbar.is-hidden {
+    transform: translateY(-100%);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .topbar-page {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    margin-right: 4px;
+    white-space: nowrap;
   }
   .topbar-left, .topbar-right { display: flex; align-items: center; gap: 4px; min-width: 0; }
   .reader-title {
@@ -479,12 +495,13 @@
 
   <!-- Reader View -->
   <div id="reader-view" class="view">
-    <header class="reader-topbar">
+    <header id="reader-topbar" class="reader-topbar">
       <div class="topbar-left">
         <button id="btn-drawer" class="icon-btn" title="目次・ブックマーク・ハイライト">☰</button>
         <span id="reader-book-title" class="reader-title"></span>
       </div>
       <div class="topbar-right">
+        <span id="progress-label" class="topbar-page">1 / 1</span>
         <button id="btn-bookmark" class="icon-btn" title="このページをブックマークに登録"><span id="bookmark-icon">☆</span></button>
         <button id="btn-settings" class="icon-btn" title="文字設定">Aa</button>
       </div>
@@ -495,14 +512,6 @@
         <article id="reader-content" class="reader-content"></article>
       </div>
     </main>
-
-    <footer class="reader-bottombar">
-      <span id="progress-chapter" class="progress-chapter"></span>
-      <div class="progress-center">
-        <input type="range" id="progress-slider" min="0" max="100" value="0" aria-label="ページ位置" />
-      </div>
-      <span id="progress-label" class="progress-label">1 / 1</span>
-    </footer>
 
     <!-- Drawer -->
     <div id="drawer-backdrop" class="backdrop hidden"></div>
@@ -593,9 +602,25 @@
   const readerContent = $('reader-content');
   const hlToolbar = $('highlight-toolbar');
   const noteModal = $('note-modal');
-  const progressSlider = $('progress-slider');
   const progressLabel = $('progress-label');
-  const progressChapter = $('progress-chapter');
+  const readerTopbar = $('reader-topbar');
+  let topbarTimer = null;
+
+  function showTopbar(autoHide = true) {
+    readerTopbar.classList.remove('is-hidden');
+    clearTimeout(topbarTimer);
+    if (autoHide) scheduleTopbarHide();
+  }
+  function hideTopbar() {
+    clearTimeout(topbarTimer);
+    if (!$('side-drawer').classList.contains('hidden')) return;
+    if (!$('settings-popover').classList.contains('hidden')) return;
+    readerTopbar.classList.add('is-hidden');
+  }
+  function scheduleTopbarHide(ms = 3200) {
+    clearTimeout(topbarTimer);
+    topbarTimer = setTimeout(() => hideTopbar(), ms);
+  }
 
   let settings = { fontSize: 18, lineHeight: 1.95, ...readJSON(SETTINGS_KEY, {}) };
   let books = readJSON(BOOKS_KEY, []);
@@ -831,6 +856,7 @@
 
     libraryView.classList.remove('active');
     readerView.classList.add('active');
+    showTopbar(true);
     applySettings();
     requestAnimationFrame(() => {
       updatePagination();
@@ -1091,10 +1117,7 @@
   }
 
   function updateProgressUI() {
-    const pct = totalPages <= 1 ? 0 : Math.round((currentPage / (totalPages - 1)) * 100);
-    progressSlider.value = String(pct);
     progressLabel.textContent = `${currentPage + 1} / ${totalPages}`;
-    progressChapter.textContent = getActiveChapter();
     updateBookmarkIcon();
   }
 
@@ -1316,13 +1339,21 @@
     if (sel && sel.toString().trim().length > 0) return;
     const rect = $('reader-stage').getBoundingClientRect();
     const x = e.clientX - rect.left;
-    if (x < rect.width * 0.25) goToPage(currentPage + 1);
-    else if (x > rect.width * 0.75) goToPage(currentPage - 1);
+    const y = e.clientY - rect.top;
+    // Tap top area to show/toggle the auto-hiding top bar
+    if (y < rect.height * 0.2) {
+      if (readerTopbar.classList.contains('is-hidden')) showTopbar(true);
+      else hideTopbar();
+      return;
+    }
+    if (x < rect.width * 0.25) { hideTopbar(); goToPage(currentPage + 1); }
+    else if (x > rect.width * 0.75) { hideTopbar(); goToPage(currentPage - 1); }
+    else if (!readerTopbar.classList.contains('is-hidden')) hideTopbar();
   });
   $('btn-bookmark').addEventListener('click', toggleBookmark);
-  $('btn-drawer').addEventListener('click', openDrawer);
-  $('btn-drawer-close').addEventListener('click', closeDrawer);
-  $('drawer-backdrop').addEventListener('click', closeDrawer);
+  $('btn-drawer').addEventListener('click', () => { clearTimeout(topbarTimer); openDrawer(); });
+  $('btn-drawer-close').addEventListener('click', () => { closeDrawer(); scheduleTopbarHide(); });
+  $('drawer-backdrop').addEventListener('click', () => { closeDrawer(); scheduleTopbarHide(); });
   $('btn-export-notes').addEventListener('click', exportNotes);
 
   document.querySelectorAll('.drawer-tab').forEach((t) =>
@@ -1332,15 +1363,16 @@
     })
   );
 
-  $('btn-settings').addEventListener('click', (e) => { e.stopPropagation(); $('settings-popover').classList.toggle('hidden'); });
+  $('btn-settings').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const pop = $('settings-popover');
+    pop.classList.toggle('hidden');
+    if (!pop.classList.contains('hidden')) clearTimeout(topbarTimer);
+    else scheduleTopbarHide();
+  });
   $('font-dec').addEventListener('click', () => { settings.fontSize = Math.max(13, settings.fontSize - 1); applySettings(); });
   $('font-inc').addEventListener('click', () => { settings.fontSize = Math.min(28, settings.fontSize + 1); applySettings(); });
   $('line-height-slider').addEventListener('input', (e) => { settings.lineHeight = parseFloat(e.target.value); applySettings(); });
-
-  progressSlider.addEventListener('input', (e) => {
-    const pct = parseInt(e.target.value, 10) / 100;
-    goToPage(Math.round(pct * Math.max(0, totalPages - 1)));
-  });
 
   window.addEventListener('keydown', (e) => {
     if (!readerView.classList.contains('active')) return;
