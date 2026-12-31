@@ -223,7 +223,8 @@
     font-size: var(--reader-size);
     line-height: var(--reader-line);
     color: var(--text);
-    transition: transform 0.2s ease;
+    transition: transform 0.18s cubic-bezier(0.22, 0.61, 0.36, 1);
+    will-change: transform;
     word-break: break-word;
   }
   .reader-content h1, .reader-content h2, .reader-content h3, .reader-content h4 {
@@ -705,10 +706,26 @@
     } catch {}
   }
 
+  const PROGRESS_MAP_KEY = 'vkindle_progress_v1';
+  let idbSaveTimer = null;
+
+  function saveProgressLite(book) {
+    if (!book) return;
+    try {
+      const map = readJSON(PROGRESS_MAP_KEY, {});
+      map[book.id] = { lastPage: book.lastPage, progress: book.progress, lastRead: book.lastRead };
+      localStorage.setItem(PROGRESS_MAP_KEY, JSON.stringify(map));
+    } catch {}
+  }
+
   function saveBooks() {
-    if (currentBook) saveBookToIDB(currentBook);
-    try { localStorage.setItem(BOOKS_KEY, JSON.stringify(books.map((b) => ({ ...b })))); }
-    catch {}
+    // Async IndexedDB only (no synchronous 700KB JSON.stringify to localStorage!)
+    if (currentBook) {
+      saveProgressLite(currentBook);
+      clearTimeout(idbSaveTimer);
+      const b = currentBook;
+      idbSaveTimer = setTimeout(() => saveBookToIDB(b), 400);
+    }
   }
   function toast(msg) {
     const t = $('toast');
@@ -1110,7 +1127,11 @@
     currentBook.lastPage = currentPage;
     currentBook.progress = totalPages <= 1 ? 0 : currentPage / (totalPages - 1);
     currentBook.lastRead = Date.now();
-    saveBooks();
+    // Instant lightweight progress save (tiny JSON), debounced IndexedDB write
+    saveProgressLite(currentBook);
+    clearTimeout(idbSaveTimer);
+    const b = currentBook;
+    idbSaveTimer = setTimeout(() => saveBookToIDB(b), 600);
   }
 
   function getActiveChapter() {
@@ -1542,6 +1563,15 @@
   }
   (async () => {
     books = await loadAllBooks();
+    // Merge latest lightweight progress map so instant closes never lose a page turn
+    const pmap = readJSON(PROGRESS_MAP_KEY, {});
+    books.forEach((b) => {
+      if (pmap[b.id] && (pmap[b.id].lastRead || 0) >= (b.lastRead || 0)) {
+        b.lastPage = pmap[b.id].lastPage;
+        b.progress = pmap[b.id].progress;
+        b.lastRead = pmap[b.id].lastRead;
+      }
+    });
     renderLibrary();
     const lastId = localStorage.getItem(LAST_BOOK_KEY);
     if (lastId) {
