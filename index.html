@@ -1440,7 +1440,37 @@
       else goToPage(currentPage - 1);
     }
   }, { passive: true });
-  window.addEventListener('resize', () => { if (currentBook) updatePagination(); });
+  // Prevent Android Chrome from auto-scrolling the overflow:hidden viewport during text selection
+  viewport.addEventListener('scroll', () => {
+    if (viewport.scrollLeft !== 0 || viewport.scrollTop !== 0) {
+      viewport.scrollLeft = 0;
+      viewport.scrollTop = 0;
+    }
+  }, { passive: true });
+  $('reader-stage').addEventListener('scroll', () => {
+    if ($('reader-stage').scrollLeft !== 0 || $('reader-stage').scrollTop !== 0) {
+      $('reader-stage').scrollLeft = 0;
+      $('reader-stage').scrollTop = 0;
+    }
+  }, { passive: true });
+
+  // Only re-paginate when viewport width genuinely changes, and never while text is actively selected
+  let lastResizeW = window.innerWidth;
+  let resizeTimer = null;
+  window.addEventListener('resize', () => {
+    if (!currentBook) return;
+    const w = window.innerWidth;
+    if (Math.abs(w - lastResizeW) <= 2) return;
+    const sel = window.getSelection();
+    if (sel && sel.toString().trim().length > 0) return;
+    lastResizeW = w;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      const activeSel = window.getSelection();
+      if (activeSel && activeSel.toString().trim().length > 0) return;
+      updatePagination();
+    }, 150);
+  });
 
   // Selection -> Highlight toolbar
   document.addEventListener('selectionchange', () => {
