@@ -150,9 +150,7 @@
     align-items: center;
     justify-content: space-between;
     border-bottom: 1px solid var(--border);
-    background: rgba(255, 255, 255, 0.96);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    background: #ffffff;
     z-index: 20;
     transition: transform 0.22s ease, opacity 0.22s ease;
   }
@@ -224,7 +222,6 @@
     line-height: var(--reader-line);
     color: var(--text);
     transition: transform 0.18s cubic-bezier(0.22, 0.61, 0.36, 1);
-    will-change: transform;
     word-break: break-word;
   }
   .reader-content h1, .reader-content h2, .reader-content h3, .reader-content h4 {
@@ -317,6 +314,7 @@
     z-index: 50;
     display: flex;
     flex-direction: column;
+    contain: layout style paint;
     box-shadow: 4px 0 20px rgba(0,0,0,0.12);
   }
   .drawer-header {
@@ -365,6 +363,8 @@
     margin-bottom: 10px;
     cursor: pointer;
     background: #fff;
+    content-visibility: auto;
+    contain-intrinsic-size: 72px;
   }
   .saved-item:hover { border-color: #111; }
   .saved-item-top { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
@@ -1272,7 +1272,7 @@
     const listEl = $('highlights-list');
     const list = [...(currentBook?.highlights || [])].sort((a, b) => a.page - b.page);
     if (!list.length) { listEl.innerHTML = '<p class="empty-state">ハイライトはまだありません。</p>'; return; }
-    listEl.innerHTML = '';
+    const frag = document.createDocumentFragment();
     list.forEach((hl) => {
       const el = document.createElement('div');
       el.className = 'saved-item';
@@ -1286,8 +1286,9 @@
         goToPage(hl.page);
         closeDrawer();
       });
-      listEl.appendChild(el);
+      frag.appendChild(el);
     });
+    listEl.replaceChildren(frag);
   }
   function openNoteModal(data, isNew) {
     editingHighlight = isNew ? null : data;
